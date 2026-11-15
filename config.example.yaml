@@ -31,7 +31,7 @@ broker:
   name: paper                # paper(シミュレーション) / rakuten(差込み口)
   params:
     spread_pips: 0.2
-    pip_size: 0.01           # USD/JPYは0.01。EUR/USD等は0.0001
+    pip_size: 0.01           # 円建ての通貨ペアは0.01（損益は円建ての通貨ペア前提で計算する）
     # rakuten を使う場合の例:
     # bridge: marketspeed_rss
     # dry_run: true

@@ -79,12 +79,13 @@ class LiveHandler(BaseHTTPRequestHandler):
         self._json(200, {"ok": True, "equity": data["equity"]})
 
     def _authorized(self) -> bool:
+        # トークンはヘッダでのみ受け付ける（URLに付けるとログや履歴に残るため）。
         supplied = self.headers.get("X-Auth-Token") or ""
-        if not supplied and "?" in self.path:
-            from urllib.parse import parse_qs, urlparse
-
-            supplied = (parse_qs(urlparse(self.path).query).get("token") or [""])[0]
-        return bool(self.token) and hmac.compare_digest(supplied, self.token)
+        # http.server はヘッダを latin-1 として読むので、バイト列に戻してから比べる。
+        # （文字列のまま比べると、ASCII以外が混ざったときに例外になる）
+        return bool(self.token) and hmac.compare_digest(
+            supplied.encode("latin-1", "replace"), self.token.encode("utf-8")
+        )
 
     # --- helpers --------------------------------------------------------
     def _json(self, code, obj):
@@ -214,13 +215,28 @@ def _social_panel(links) -> str:
     return '<div class="panel"><h2>公式SNS</h2>' + html + "</div>"
 
 
-def make_server(host: str, port: int, token: str, title: str = "FX ライブ配信",
-                store: LiveStore = None, links: dict = None):
-    """サーバーを組み立てて返す（テストから使えるように serve と分離）。"""
+def validate_token(token: str) -> str:
+    """トークンを検証する。半角の英数字・記号のみ（日本語や空白は不可）。
+
+    トークンはHTTPヘッダで送られる。ヘッダに日本語を入れると送る側(MT4)と受ける側で
+    文字の扱いが食い違い、正しいトークンでも一致しなくなるため、最初から受け付けない。
+    """
     if not token:
         raise ValueError(
             "公開トークンが未設定です。--token か環境変数 FXTRADE_LIVE_TOKEN を指定してください。"
         )
+    if not token.isascii() or not token.isprintable() or any(ch.isspace() for ch in token):
+        raise ValueError(
+            "トークンは半角の英数字・記号だけで指定してください（日本語・全角文字・空白は使えません）。"
+            " 例: python -c \"import secrets; print(secrets.token_urlsafe(24))\" で作った文字列"
+        )
+    return token
+
+
+def make_server(host: str, port: int, token: str, title: str = "FX ライブ配信",
+                store: LiveStore = None, links: dict = None):
+    """サーバーを組み立てて返す（テストから使えるように serve と分離）。"""
+    validate_token(token)
     store = store or LiveStore()
     links = validate_links(links)   # 起動時に検証（不正URLなら起動しない）
 
@@ -235,6 +251,8 @@ def serve(host: str = "0.0.0.0", port: int = 8080, token: str = "", title: str =
           links: dict = None) -> None:
     token = token or os.environ.get("FXTRADE_LIVE_TOKEN", "")
     server = make_server(host, port, token, title, links=links)
+    if len(token) < 16:
+        print("注意: トークンが短いです。推測されにくいよう16文字以上を推奨します。")
     print(f"ライブ配信サイトを起動しました → http://{host}:{port}")
     print(f"  公開ページ  : GET  /")
     print(f"  EAの送信先  : POST /api/live   (ヘッダ X-Auth-Token にトークン)")
@@ -334,6 +352,9 @@ const $ = id => document.getElementById(id);
 const fmt = n => Math.round(n).toLocaleString();
 const signed = n => (n >= 0 ? '+' : '') + fmt(n);
 const cls = n => n >= 0 ? 'up' : 'down';
+// EAから届いた文字列を表に入れるときは必ずこれを通す（HTMLとして解釈させない）
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = v => Number.isFinite(Number(v)) ? Number(v) : 0;
 
 function drawChart(hist){
   const w=600,h=140,pad=8;
@@ -364,9 +385,9 @@ async function tick(){
     $('statusText').textContent = s.online ? '配信中' : 'オフライン';
 
     $('equity').textContent = fmt(d.equity) + (d.currency ? ' ' + d.currency : '');
-    $('openPnl').innerHTML = '含み損益 <span class="'+cls(d.profit_open)+'">'+signed(d.profit_open)+'</span>';
+    $('openPnl').innerHTML = '含み損益 <span class="'+cls(num(d.profit_open))+'">'+signed(num(d.profit_open))+'</span>';
     $('balance').textContent = fmt(d.balance);
-    $('today').innerHTML = '<span class="'+cls(d.profit_today)+'">'+signed(d.profit_today)+'</span>';
+    $('today').innerHTML = '<span class="'+cls(num(d.profit_today))+'">'+signed(num(d.profit_today))+'</span>';
     $('trades').textContent = d.trades_today;
     $('margin').textContent = d.margin_level ? d.margin_level.toFixed(0)+'%' : '—';
 
@@ -374,10 +395,10 @@ async function tick(){
 
     $('posCount').textContent = d.positions.length;
     $('rows').innerHTML = d.positions.length ? d.positions.map(p=>`<tr>
-        <td>${p.symbol||'-'}</td>
-        <td><span class="badge ${p.side}">${p.side==='BUY'?'買':'売'}</span></td>
-        <td>${p.lots}</td><td>${p.open_price}</td>
-        <td class="${cls(p.profit)}">${signed(p.profit)}</td></tr>`).join('')
+        <td>${esc(p.symbol||'-')}</td>
+        <td><span class="badge ${p.side==='BUY'?'BUY':'SELL'}">${p.side==='BUY'?'買':'売'}</span></td>
+        <td>${num(p.lots)}</td><td>${num(p.open_price)}</td>
+        <td class="${cls(num(p.profit))}">${signed(num(p.profit))}</td></tr>`).join('')
       : '<tr><td colspan="5" class="muted">ポジションなし</td></tr>';
 
     const bits = [];

@@ -17,8 +17,14 @@
   * trailing_activate_pct を指定すると、含み益がそこに達してからトレーリングを有効化する。
 
 判定の優先順位（1本の足で実行するのは1アクション）:
-  損切り → トレーリング → 利確 → ナンピン
+  損切り → 利確 → トレーリング → ナンピン
   （安全側: 先に損切りが効くため、stop_loss_pct < nanpin_step_pct だとナンピンしない）
+
+損切りと利確は足の高値・安値で判定し、届いた水準の価格で決済する。
+トレーリングとナンピンは足の終値で判定する（足の中の値動きの順序は分からないため）。
+
+ナンピンを有効にすると、増し玉を全部建てた合計で設定リスクに収まるよう、
+1回あたりのロットを割り引く（risk_divisor）。
 """
 
 from __future__ import annotations
@@ -27,7 +33,7 @@ from decimal import Decimal
 from typing import Optional
 
 from ..models import Candle, Position, Side
-from .base import Signal, Strategy
+from .base import Signal, Strategy, intrabar_exit
 
 
 def _dec(v) -> Decimal:
@@ -83,6 +89,19 @@ class PricePercentStrategy(Strategy):
 
         self.reset()
 
+    @property
+    def risk_divisor(self) -> Decimal:
+        """ロット計算の割り引き係数。
+
+        ナンピンを使うと建玉が最大 (1 + 増し玉回数) 倍に膨らむ。初回から設定リスク
+        いっぱいのロットを建てると、損切り時の損失が設定の数倍になってしまうので、
+        全部建てた合計で設定リスクに収まるよう、1回あたりを割り引く。
+        （倍率 m のときの合計は 1 + m + m^2 + ...）
+        """
+        if not self.nanpin_enabled:
+            return Decimal("1")
+        return sum((self.nanpin_size_mult ** k for k in range(self.max_nanpin + 1)), Decimal("0"))
+
     def reset(self) -> None:
         self.anchor: Optional[Decimal] = self._initial_anchor
         # ポジション状態の追跡（ブローカーの position から再構成する）。
@@ -98,7 +117,7 @@ class PricePercentStrategy(Strategy):
 
         if position is None:
             return self._on_flat(price)
-        return self._on_position(price, position)
+        return self._on_position(candle, position)
 
     # ------------------------------------------------------------------
     def _on_flat(self, price: Decimal) -> Signal:
@@ -131,7 +150,8 @@ class PricePercentStrategy(Strategy):
         return Signal.hold()
 
     # ------------------------------------------------------------------
-    def _on_position(self, price: Decimal, position: Position) -> Signal:
+    def _on_position(self, candle: Candle, position: Position) -> Signal:
+        price = candle.close
         # 約定によりロットが増えていれば、初回建値や増し玉回数を更新する。
         if position.units > self._prev_units:
             if self._entry0 is None:
@@ -144,16 +164,21 @@ class PricePercentStrategy(Strategy):
         self._prev_units = position.units
 
         sign = position.side.sign
-        # 平均建値ベースの損益率(%)。
-        move_pct = (price - position.entry_price) / position.entry_price * sign * Decimal("100")
+        hundred = Decimal("100")
 
-        # 1) 損切り（最優先・安全側）
-        if move_pct <= -self.stop_loss_pct:
-            return Signal.exit(reason=f"stop loss {move_pct:.3f}% <= -{self.stop_loss_pct}%")
+        # 1) 損切り / 2) 利確 — 足の高値・安値で判定し、届いた水準の価格で決済する。
+        hit = intrabar_exit(candle, position, self.stop_loss_pct, self.take_profit_pct)
+        if hit is not None:
+            kind, fill = hit
+            pct = (fill - position.entry_price) / position.entry_price * sign * hundred
+            limit = f"<= -{self.stop_loss_pct}%" if kind == "stop loss" else f">= {self.take_profit_pct}%"
+            return Signal.exit(reason=f"{kind} {pct:.3f}% {limit}", price=fill)
 
-        # 2) トレーリングストップ
+        # 平均建値ベースの損益率(%)。ここから先は終値で判定する。
+        move_pct = (price - position.entry_price) / position.entry_price * sign * hundred
+
+        # 3) トレーリングストップ
         if self.trailing_enabled:
-            # 最有利値を更新。
             if self._trail_best is None:
                 self._trail_best = price
             if position.side is Side.BUY:
@@ -166,21 +191,17 @@ class PricePercentStrategy(Strategy):
                 self._trailing_active = True
 
             if self._trailing_active:
-                retrace_pct = (self._trail_best - price) / self._trail_best * sign * Decimal("100")
+                retrace_pct = (self._trail_best - price) / self._trail_best * sign * hundred
                 if retrace_pct >= self.trailing_pct:
                     return Signal.exit(
                         reason=f"trailing stop: retraced {retrace_pct:.3f}% from {self._trail_best}"
                     )
 
-        # 3) 利確
-        if move_pct >= self.take_profit_pct:
-            return Signal.exit(reason=f"take profit {move_pct:.3f}% >= {self.take_profit_pct}%")
-
         # 4) ナンピン（増し玉）
         if self.nanpin_enabled and self._add_count < self.max_nanpin and self._entry0:
             # 次の増し玉発動価格 = 初回建値から step_pct*(回数+1) だけ不利方向。
             step = self.nanpin_step_pct * (self._add_count + 1)
-            move_from_entry0 = (price - self._entry0) / self._entry0 * sign * Decimal("100")
+            move_from_entry0 = (price - self._entry0) / self._entry0 * sign * hundred
             if move_from_entry0 <= -step:
                 return Signal.add(
                     position.side,

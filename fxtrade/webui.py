@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from .backtest import Backtester
 from .config import RiskConfig
 from .data.csv_feed import CSVFeed
+from .data.datasets import list_datasets, resolve_dataset
 from .data.sample import generate_random_walk
 from .indicators import ADX
 from .risk import RiskManager
@@ -112,13 +113,31 @@ def _regime_series(candles, period: int, threshold: float):
     return out
 
 
+# 合成データの通貨ペア別の設定: (開始価格, 1本あたりの値動きの大きさ)。
+# 損益は「1通貨あたりの値幅 × 通貨数」をそのまま円として計算するので、
+# 円建て（○○/JPY）の通貨ペアだけを扱う。USD建てなどは円換算が必要で未対応。
+SYMBOL_PRESETS = {
+    "USD_JPY": (148.0, 0.15),
+    "EUR_JPY": (160.0, 0.17),
+    "GBP_JPY": (190.0, 0.22),
+    "AUD_JPY": (97.0, 0.11),
+}
+PIP_SIZE_JPY = 0.01
+MAX_CANDLES = 10000  # 実データが長すぎるときは直近この本数だけ使う
+
+
 def run_backtest(params: dict) -> dict:
     """フォームのパラメータでバックテストを実行し、UI向けJSONを返す。"""
     symbol = params.get("symbol") or "USD_JPY"
+    if symbol not in SYMBOL_PRESETS:
+        raise ValueError(
+            f"通貨ペア '{symbol}' には未対応です。対応: {', '.join(SYMBOL_PRESETS)}"
+            "（損益を円で計算するため、円建ての通貨ペアのみ）"
+        )
     initial_cash = _f(params.get("initial_cash"), 1_000_000)
     n = max(20, min(_i(params.get("n"), 500), 5000))
     seed = _i(params.get("seed"), 42)
-    csv_path = params.get("csv") or None
+    dataset = params.get("csv") or None
 
     strategy = build_strategy_from_params(params)
     risk = RiskManager(
@@ -129,12 +148,25 @@ def run_backtest(params: dict) -> dict:
         )
     )
 
-    if csv_path:
-        candles = list(CSVFeed(csv_path).candles())
+    truncated = False
+    if dataset:
+        # データフォルダ内のファイル名だけを受け付ける（任意のパスは開かない）。
+        candles = list(CSVFeed(str(resolve_dataset(dataset))).candles())
+        if not candles:
+            raise ValueError(f"データ '{dataset}' に足が1本もありません。")
+        if len(candles) > MAX_CANDLES:
+            candles = candles[-MAX_CANDLES:]
+            truncated = True
+        data_label = f"実データ: {dataset}（{len(candles):,}本）"
     else:
-        candles = generate_random_walk(n=n, seed=seed, start_price=_f(params.get("start_price"), 148.0))
+        start_price, volatility = SYMBOL_PRESETS[symbol]
+        # 通貨ペアごとに別の相場になるよう、シードをずらす（USD_JPY は従来どおり）。
+        offset = list(SYMBOL_PRESETS).index(symbol) * 100003
+        candles = generate_random_walk(n=n, seed=seed + offset, start_price=start_price, volatility=volatility)
+        data_label = f"合成データ（ランダム・{len(candles):,}本）"
 
-    bt = Backtester(symbol, strategy, risk, initial_cash=initial_cash, spread_pips=_f(params.get("spread_pips"), 0.2))
+    bt = Backtester(symbol, strategy, risk, initial_cash=initial_cash,
+                    spread_pips=_f(params.get("spread_pips"), 0.2), pip_size=PIP_SIZE_JPY)
     result = bt.run(candles)
 
     timestamps = [c.timestamp.isoformat() for c in candles]
@@ -185,6 +217,8 @@ def run_backtest(params: dict) -> dict:
         "symbol": symbol,
         "strategy": kind,
         "strategy_label": STRATEGY_LABELS.get(kind, kind),
+        "data_label": data_label,
+        "truncated": truncated,
     }
 
     if kind == "regime":
@@ -206,6 +240,9 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path in ("/", "/index.html"):
             self._send(200, "text/html; charset=utf-8", PAGE.encode("utf-8"))
+        elif self.path == "/api/datasets":
+            body = json.dumps({"datasets": list_datasets()}).encode("utf-8")
+            self._send(200, "application/json; charset=utf-8", body)
         else:
             self._send(404, "text/plain; charset=utf-8", b"not found")
 
@@ -309,10 +346,14 @@ PAGE = r"""<!DOCTYPE html>
     <h2>① 設定</h2>
     <div class="row">
       <div><label>通貨ペア</label>
-        <select id="symbol"><option>USD_JPY</option><option>EUR_JPY</option><option>GBP_JPY</option><option>EUR_USD</option></select></div>
+        <select id="symbol"><option>USD_JPY</option><option>EUR_JPY</option><option>GBP_JPY</option><option>AUD_JPY</option></select></div>
       <div><label>初期資金(円)</label><input type="number" id="initial_cash" value="1000000" step="100000"></div>
     </div>
-    <div class="row">
+
+    <label>相場データ</label>
+    <select id="csv"><option value="">合成データ（ランダムに作った相場）</option></select>
+    <div class="hint" id="data_hint"></div>
+    <div class="row" id="grp_synth">
       <div><label>相場の本数</label><input type="number" id="n" value="500" step="100"></div>
       <div><label>シード(乱数)</label><input type="number" id="seed" value="42" step="1"></div>
     </div>
@@ -379,7 +420,6 @@ PAGE = r"""<!DOCTYPE html>
 
     <label>1トレードのリスク %（残高に対して）</label>
     <input type="number" id="risk_per_trade_pct" value="1.0" step="0.5">
-    <div class="hint">乱数の相場で検証します。「シード」を変えると別の相場になります。同じ数字なら同じ相場で比較できます。</div>
 
     <button id="run">▶ デモ実行</button>
     <div id="err" class="err"></div>
@@ -415,6 +455,7 @@ const $ = id => document.getElementById(id);
 const yen = n => (n>=0?'+':'') + Math.round(n).toLocaleString() + '円';
 const pct = n => (n>=0?'+':'') + n.toFixed(2) + '%';
 const cls = n => n>=0 ? 'pos' : 'neg';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 const HINTS = {
   price_percent: '価格が一定%動いたら逆に張る型。レンジ相場に強く、トレンドに弱い。',
@@ -425,7 +466,7 @@ const HINTS = {
 function collect(){
   const ids = ['symbol','initial_cash','direction','n','entry_drop_pct','take_profit_pct','stop_loss_pct',
     'nanpin_step_pct','max_nanpin','trailing_pct','trailing_activate_pct','risk_per_trade_pct','seed',
-    'strategy_type','fast_period','slow_period','ma_type','ma_stop_loss_pct','adx_period','adx_threshold'];
+    'strategy_type','fast_period','slow_period','ma_type','ma_stop_loss_pct','adx_period','adx_threshold','csv'];
   const p = {};
   ids.forEach(i => p[i] = $(i).value);
   p.nanpin_enabled = $('nanpin_enabled').checked;
@@ -520,7 +561,7 @@ async function run(){
     $('c_ret').innerHTML = `<span class="${cls(s.total_return_pct)}">${pct(s.total_return_pct)}</span>`;
     $('c_win').textContent = s.win_rate.toFixed(0) + '%';
     $('c_dd').textContent = s.max_drawdown_pct.toFixed(1) + '%';
-    let badge = 'ロジック: ' + data.strategy_label;
+    let badge = data.data_label + (data.truncated ? '・直近のみ' : '') + ' ／ ロジック: ' + data.strategy_label;
     if(data.regime_summary){
       badge += ` ／ この相場は トレンド ${data.regime_summary.trend_pct.toFixed(0)}% ・ レンジ ${data.regime_summary.range_pct.toFixed(0)}%`;
     }
@@ -535,13 +576,33 @@ async function run(){
       <td>${t.entry_price.toFixed(3)}→${t.exit_price.toFixed(3)}</td>
       <td class="${cls(t.pnl)}">${yen(t.pnl)}</td>
       <td class="${cls(t.return_pct)}">${t.return_pct.toFixed(2)}</td>
-      <td class="muted" style="text-align:left">${t.reason||''}</td></tr>`).join('') || '<tr><td colspan=6 class="muted">トレードなし</td></tr>';
+      <td class="muted" style="text-align:left">${esc(t.reason)}</td></tr>`).join('') || '<tr><td colspan=6 class="muted">トレードなし</td></tr>';
   }catch(e){ $('err').textContent = '通信エラー: ' + e; }
   finally{ $('run').textContent='▶ デモ実行'; $('run').disabled=false; }
 }
+function syncData(){
+  const real = $('csv').value !== '';
+  $('grp_synth').style.display = real ? 'none' : 'flex';
+  $('data_hint').textContent = real
+    ? '実際の過去データで検証します。通貨ペアは損益の表示用です（円建ての通貨ペアのデータを使ってください）。'
+    : '乱数で作った相場です。「シード」を変えると別の相場になります。実データを使うには data フォルダにCSVを置いてください（MT4のヒストリーセンターから書き出したCSVも可）。';
+}
+async function loadDatasets(){
+  try{
+    const r = await fetch('/api/datasets'); const d = await r.json();
+    (d.datasets||[]).forEach(name=>{
+      const o = document.createElement('option');
+      o.value = name; o.textContent = '実データ: ' + name;   // textContent なのでファイル名は文字として扱われる
+      $('csv').appendChild(o);
+    });
+  }catch(e){ /* 一覧が取れなくても合成データで使える */ }
+}
 $('run').addEventListener('click', run);
 $('strategy_type').addEventListener('change', syncForm);
+$('csv').addEventListener('change', syncData);
 syncForm();
+syncData();
+loadDatasets();
 run(); // 初回自動実行
 </script>
 </body>

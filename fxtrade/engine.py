@@ -34,6 +34,11 @@ class TradingEngine:
     def _base_units(self, price: Decimal, size_mult: Decimal) -> Decimal:
         equity = self.broker.equity({self.symbol: price})
         units = self.risk.position_size(equity, price, self._stop_loss_pct())
+        # ナンピンを使う戦略は、増し玉を全部建てた合計でリスク設定に収まるよう、
+        # 1回あたりのロットを割り引く（risk_divisor）。
+        divisor = Decimal(str(getattr(self.strategy, "risk_divisor", 1)))
+        if divisor > 1:
+            units = units / divisor
         units = (units * size_mult).to_integral_value(rounding=ROUND_DOWN)
         return units
 
@@ -60,6 +65,9 @@ class TradingEngine:
                 self._submit(signal.side, units, price, candle.timestamp, signal.reason)
 
         elif signal.type is SignalType.EXIT and position is not None:
+            # 足の途中で損切り/利確に届いた場合は、その水準の価格で決済する。
+            if signal.price is not None:
+                price = signal.price
             logger.info("EXIT %s units=%s @ %s (%s)", self.symbol, position.units, price, signal.reason)
             self._submit(position.side.opposite, position.units, price, candle.timestamp, signal.reason)
 

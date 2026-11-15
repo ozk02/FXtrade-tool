@@ -1,8 +1,12 @@
-# 楽天証券 MarketSpeed II RSS 連携の設定例（実発注）
+# 楽天証券 MarketSpeed II RSS 連携の設定例
+#
+# ★ paper コマンドは過去データ/合成データを流す検証用で、実際の相場は見ていません。
+#   そのため dry_run: false のまま paper を実行するとエラーで止まります。
+#   実際の自動売買には MT4 のEA (mt4/) を使ってください。
 #
 # 前提: Windows + Excel + MarketSpeed II(RSS有効) が起動済みで、
 #       下記 cell_map のレイアウトと発注マクロ(order_macro)を用意したブックを開いていること。
-#       まずは dry_run: true で検証し、十分に確認してから false にすること。
+#       dry_run: true のまま、発注の流れの確認に使います。
 
 symbol: USD_JPY
 initial_cash: 1000000
@@ -25,7 +29,7 @@ risk:
 broker:
   name: rakuten
   params:
-    dry_run: true            # ★実発注しない安全モード。検証後に false へ。
+    dry_run: true            # ★実発注しない安全モード（paper コマンドでは true のみ可）
     sheet: Sheet1            # 連携するワークシート名
     # workbook: C:\path\to\rss_trade.xlsm   # 省略時はアクティブブック
     poll_interval: 0.3       # RSS応答のポーリング間隔(秒)

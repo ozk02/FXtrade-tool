@@ -75,6 +75,12 @@ class RegimeFilterStrategy(Strategy):
         active = self._owner or self._active
         return _dec(getattr(active, "stop_loss_pct", Decimal("1.0")))
 
+    @property
+    def risk_divisor(self) -> Decimal:
+        """いま担当している戦略の割り引き係数（ナンピン用）をそのまま使う。"""
+        active = self._owner or self._active
+        return _dec(getattr(active, "risk_divisor", Decimal("1")))
+
     # ------------------------------------------------------------------
     def on_candle(self, candle: Candle, position: Optional[Position]) -> Signal:
         adx = self._adx.update(candle.high, candle.low, candle.close)

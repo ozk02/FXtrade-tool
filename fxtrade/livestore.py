@@ -12,6 +12,7 @@ MT4のEAから送られてくる口座状況（残高・建玉・損益）を保
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections import deque
@@ -41,6 +42,14 @@ def _text(v, limit=MAX_STR) -> str:
     return str(v)[:limit]
 
 
+_SYMBOL_OK = re.compile(r"[^A-Za-z0-9._#/+-]")
+
+
+def _symbol(v) -> str:
+    """通貨ペア名。英数字と一部の記号以外は捨てる（公開ページに出る値なので）。"""
+    return _SYMBOL_OK.sub("", _text(v, 16))
+
+
 def mask_account(value) -> str:
     """口座番号は末尾4桁だけ見せる。"""
     s = _text(value, 32)
@@ -64,7 +73,7 @@ def normalize(payload: Dict[str, Any]) -> Dict[str, Any]:
             positions.append(
                 {
                     "side": side if side in ("BUY", "SELL") else "?",
-                    "symbol": _text(p.get("symbol"), 16),
+                    "symbol": _symbol(p.get("symbol")),
                     "lots": _num(p.get("lots")),
                     "open_price": _num(p.get("open_price")),
                     "profit": _num(p.get("profit")),
@@ -74,7 +83,7 @@ def normalize(payload: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "account": mask_account(payload.get("account")),
         "broker": _text(payload.get("broker")),
-        "symbol": _text(payload.get("symbol"), 16),
+        "symbol": _symbol(payload.get("symbol")),
         "currency": _text(payload.get("currency"), 8),
         "balance": _num(payload.get("balance")),
         "equity": _num(payload.get("equity")),

@@ -36,6 +36,27 @@ def _candles_from_args(args):
     return generate_random_walk(n=args.n, seed=args.seed)
 
 
+def _warn_if_not_jpy_quoted(symbol: str) -> None:
+    """損益は「値幅×通貨数」をそのまま口座通貨(円)として計算する。円建て以外は換算されない。"""
+    if not symbol.upper().replace("/", "_").endswith("JPY"):
+        print(
+            f"注意: {symbol} は円建ての通貨ペアではありません。損益は決済通貨のまま計算され、"
+            "円には換算されません（金額は参考になりません）。",
+            file=sys.stderr,
+        )
+
+
+def _paper_cost_params(cfg: Config) -> dict:
+    """設定ファイルの broker.params から、バックテストに使うスプレッド設定を取り出す。"""
+    params = cfg.broker.params or {}
+    out = {}
+    if params.get("spread_pips") is not None:
+        out["spread_pips"] = float(params["spread_pips"])
+    if params.get("pip_size") is not None:
+        out["pip_size"] = float(params["pip_size"])
+    return out
+
+
 def cmd_gen_data(args) -> int:
     candles = generate_random_walk(n=args.n, start_price=args.start_price, seed=args.seed)
     write_csv(args.out, candles)
@@ -54,11 +75,13 @@ def cmd_backtest(args) -> int:
         print("データが空です。--csv か --n を確認してください。", file=sys.stderr)
         return 1
 
+    _warn_if_not_jpy_quoted(cfg.symbol)
     bt = Backtester(
         symbol=cfg.symbol,
         strategy=strategy,
         risk=risk,
         initial_cash=cfg.initial_cash,
+        **_paper_cost_params(cfg),   # 設定ファイルのスプレッドを反映する
     )
     result = bt.run(candles)
     print(f"=== バックテスト結果 [{cfg.symbol}] / {cfg.strategy.name} ===")
@@ -85,6 +108,19 @@ def cmd_paper(args) -> int:
     broker_params = dict(cfg.broker.params)
     broker_params.setdefault("initial_cash", cfg.initial_cash)
     broker = build_broker(cfg.broker.name, broker_params)
+
+    # paper は過去データ/合成データを一気に流す検証用コマンドで、実際の相場は見ていない。
+    # 実発注できるブローカーをここに繋ぐと、偽の相場をもとに本物の注文が出てしまうので止める。
+    if cfg.broker.name.lower() != "paper" and not getattr(broker, "dry_run", False):
+        print(
+            "エラー: paper コマンドは検証用で、実際の相場ではなく過去データ/合成データを流します。\n"
+            f"  ブローカー '{cfg.broker.name}' が実発注モード(dry_run: false)のため、実行を中止しました。\n"
+            "  設定ファイルで dry_run: true にしてください。\n"
+            "  （実際の相場を受け取って発注する機能は、Python側にはまだありません。実売買は MT4 のEAを使ってください）",
+            file=sys.stderr,
+        )
+        return 1
+    _warn_if_not_jpy_quoted(cfg.symbol)
 
     engine = TradingEngine(cfg.symbol, strategy, broker, risk)
     candles = _candles_from_args(args)

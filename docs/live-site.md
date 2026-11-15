@@ -26,9 +26,17 @@ VPS上のMT4(EA) --[WebRequestでJSON送信]--> 配信サーバー --> 訪問者
 ## 手順1: 配信サーバーを起動する
 
 トークン（合言葉）は**自分で決めた推測されにくい文字列**にしてください。
+**半角の英数字と記号だけ**が使えます（日本語・全角文字・空白は使えません。16文字以上を推奨）。
 
 ```bash
-python3 -m fxtrade live --port 8080 --token "ここに秘密の文字列" --title "私のFX運用ライブ"
+python3 -m fxtrade live --port 8080 --token "abc123-change-me-XYZ789" --title "私のFX運用ライブ"
+```
+
+上の `abc123-change-me-XYZ789` は例です。そのまま使わず、自分の文字列に変えてください。
+次のコマンドで、ランダムな文字列を作れます。
+
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(24))"
 ```
 
 - 環境変数でも指定できます: `FXTRADE_LIVE_TOKEN=...`
@@ -45,7 +53,7 @@ python3 -m fxtrade live --port 8080 --token "ここに秘密の文字列" --titl
 Docker でも動かせます（`Dockerfile` のCMDを `live` に変えるか、`docker run` で上書き）:
 
 ```bash
-docker run -d -p 8080:8080 -e FXTRADE_LIVE_TOKEN=秘密の文字列 fxtrade-tool \
+docker run -d -p 8080:8080 -e FXTRADE_LIVE_TOKEN=abc123-change-me-XYZ789 fxtrade-tool \
   python -m fxtrade live --host 0.0.0.0 --port 8080
 ```
 
@@ -87,7 +95,7 @@ MT4は安全のため、許可したURL以外へは送信できません。
 配信ページの下部に、公式SNSへのボタンを表示できます。**持っているSNSだけ**指定すればOKです。
 
 ```bash
-python3 -m fxtrade live --port 8080 --token "秘密の文字列" --title "公式FXライブ" \
+python3 -m fxtrade live --port 8080 --token "abc123-change-me-XYZ789" --title "公式FXライブ" \
   --line-url      "https://lin.ee/xxxxxxx" \
   --x-url         "https://x.com/あなたのID" \
   --facebook-url  "https://www.facebook.com/あなたのページ" \
@@ -146,7 +154,8 @@ python3 -m fxtrade sns-links --style icons --line-url "https://lin.ee/xxxxxxx" -
 |---|---|
 | ページが「データ待ち」のまま | EAがまだ送信していない。`PublishEnabled=true` か確認 |
 | EAログに「URLが未許可」 | 手順2のURLリスト登録を確認（`http://` と ポート番号まで一致させる） |
-| `HTTP 401` が返る | EA側とサーバー側のトークンが不一致 |
+| `HTTP 401` が返る | EA側とサーバー側のトークンが不一致（半角英数字で、前後に空白が無いか確認） |
+| 起動時に「トークンは半角の英数字…」と出る | トークンに日本語や空白が入っている。半角英数字に変える |
 | 「オフライン」表示になる | MT4が停止／VPSが落ちている／土日で市場が閉まっている |
 
 ---
@@ -166,7 +175,8 @@ python3 -m fxtrade sns-links --style icons --line-url "https://lin.ee/xxxxxxx" -
 
 ### セキュリティ
 
-- **トークンは絶対に公開しない**（ページのソースにも出していません）
+- **トークンは絶対に公開しない**（ページのソースにも出していません）。トークンはヘッダ `X-Auth-Token` でだけ受け付けます（URLに付ける方法は、記録に残るので使えません）
+- EAから届いた文字列は、公開ページでは文字としてだけ表示します（HTMLとしては解釈しません）
 - サーバーを直接インターネットに出すなら、**HTTPS化（リバースプロキシ）を強く推奨**します。
   HTTPのままだとトークンが平文で流れます
 - 取引パスワードは絶対に共有しない。誰かに口座を見せたいだけなら、MT4の

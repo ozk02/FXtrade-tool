@@ -22,7 +22,7 @@ from typing import Optional
 
 from ..indicators import make_ma
 from ..models import Candle, Position, Side
-from .base import Signal, Strategy
+from .base import Signal, Strategy, intrabar_exit
 
 
 def _dec(v) -> Decimal:
@@ -92,7 +92,7 @@ class MACrossStrategy(Strategy):
             self._pending = Side.SELL if self.allow_short else None
 
         if position is not None:
-            return self._on_position(price, position, crossed_up, crossed_down)
+            return self._on_position(candle, position, crossed_up, crossed_down)
 
         # ノーポジ: トレーリング状態をリセットし、記憶した方向でエントリ。
         self._trail_best = None
@@ -105,16 +105,24 @@ class MACrossStrategy(Strategy):
         return Signal.hold()
 
     # ------------------------------------------------------------------
-    def _on_position(self, price: Decimal, position: Position, crossed_up: bool, crossed_down: bool) -> Signal:
+    def _on_position(self, candle: Candle, position: Position, crossed_up: bool, crossed_down: bool) -> Signal:
+        price = candle.close
         sign = position.side.sign
-        move_pct = (price - position.entry_price) / position.entry_price * sign * Decimal("100")
+        hundred = Decimal("100")
 
-        # 1) 損切り（最優先）。降りたら次のクロスまで待つ。
-        if self.stop_loss_pct > 0 and move_pct <= -self.stop_loss_pct:
+        # 1) 損切り / 2) 利確 — 足の高値・安値で判定し、届いた水準の価格で決済する。
+        #    降りたら次のクロスまで待つ。（0 は無効: 利確0ならクロスまで持つ）
+        hit = intrabar_exit(candle, position, self.stop_loss_pct, self.take_profit_pct)
+        if hit is not None:
+            kind, fill = hit
+            pct = (fill - position.entry_price) / position.entry_price * sign * hundred
+            limit = f"<= -{self.stop_loss_pct}%" if kind == "stop loss" else f">= {self.take_profit_pct}%"
             self._pending = None
-            return Signal.exit(reason=f"stop loss {move_pct:.3f}% <= -{self.stop_loss_pct}%")
+            return Signal.exit(reason=f"{kind} {pct:.3f}% {limit}", price=fill)
 
-        # 2) トレーリング
+        move_pct = (price - position.entry_price) / position.entry_price * sign * hundred
+
+        # 3) トレーリング（終値で判定）
         if self.trailing_enabled:
             if self._trail_best is None or move_pct > self._trail_best:
                 self._trail_best = move_pct
@@ -125,11 +133,6 @@ class MACrossStrategy(Strategy):
                 return Signal.exit(
                     reason=f"trailing stop: retraced {(self._trail_best - move_pct):.3f}% from +{self._trail_best:.3f}%"
                 )
-
-        # 3) 利確（0 なら無効＝クロスまで持つ）
-        if self.take_profit_pct > 0 and move_pct >= self.take_profit_pct:
-            self._pending = None
-            return Signal.exit(reason=f"take profit {move_pct:.3f}% >= {self.take_profit_pct}%")
 
         # 4) 反対方向のクロスで手仕舞い（次の足でドテン）
         if (position.side is Side.BUY and crossed_down) or (position.side is Side.SELL and crossed_up):

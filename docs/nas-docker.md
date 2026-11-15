@@ -84,7 +84,7 @@ docker run -d --name fxtrade-ui -p 8000:8000 --restart unless-stopped fxtrade-to
 |---|---|
 | **ポート変更** | `docker-compose.yml` の `"8000:8000"` の**左側**を変える（例 `"8080:8000"` → `http://NASのIP:8080`） |
 | **自動起動** | `restart: unless-stopped` を指定済み。NAS 再起動後も自動で立ち上がります |
-| **CSVデータ** | `./data` が `/app/data` にマウントされます。ヒストリカルCSVをここに置くと UI から使えます |
+| **CSVデータ** | `./data` が `/app/data` にマウントされます。ここにCSVを置くと、デモ画面の「相場データ」で選べます（MT4のヒストリーセンターから書き出したCSVもそのまま可）。置いたあとは画面を再読み込みしてください |
 | **更新** | `git pull` してから `docker compose up -d --build` |
 
 ---
