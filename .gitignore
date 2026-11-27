@@ -29,3 +29,8 @@ data/*.csv
 
 # Claude Code の個人用設定（共有しない）
 .claude/settings.local.json
+
+# 分析スクリプトの出力
+research/*.csv
+research/charts/
+data/*.parquet

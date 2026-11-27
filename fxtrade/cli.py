@@ -263,7 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
     md.add_argument("--out", default="data/USDJPY_M1.csv", help="書き出す1分足CSV (MT4形式)")
     md.add_argument("--h1-out", dest="h1_out", default=None, help="1時間足に集計したCSVも書く (デモ画面用)")
     md.add_argument("--shift-hours", dest="shift_hours", type=int, default=0,
-                    help="時刻を何時間ずらすか (HistDataは米東部標準時。例: +7 で GMT+2 に)")
+                    help="時刻を何時間ずらすか (HistDataはNY時間。+7で冬GMT+2/夏GMT+3=多くのMT4業者と同じ)")
     md.set_defaults(func=cmd_merge_data)
 
     ui = sub.add_parser("ui", help="ブラウザで使うデモトレードUIを起動")

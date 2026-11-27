@@ -177,6 +177,7 @@ timestamp,open,high,low,close,volume
 
 - **過去20年以上の1分足を集めるなら → [docs/historical-data.md](docs/historical-data.md)**。
   HistData.com の年ごとの zip を、`python -m fxtrade merge-data` で1本にまとめられます。
+- **26年分の1分足を分析した結果 → [docs/analysis-usdjpy-2000-2026.md](docs/analysis-usdjpy-2000-2026.md)**
 - デモ画面で使えるのは `data` フォルダ（環境変数 `FXTRADE_DATA_DIR` で変更可）の中のCSVだけです。
 - 長いデータは直近 10,000 本だけを使います。
 - **損益は円建て（USD/JPY など「○○/JPY」）の通貨ペアを前提に計算します。** EUR/USD のような

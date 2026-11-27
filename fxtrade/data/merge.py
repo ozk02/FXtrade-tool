@@ -164,7 +164,7 @@ def merge_files(paths: Iterable[str], out_path: str, shift_hours: int = 0,
                 h1_out_path: Optional[str] = None, progress=None) -> MergeStats:
     """paths のデータを時刻順に1本へまとめ、MetaTrader形式(1分足)で out_path に書く。
 
-    shift_hours: 時刻を何時間ずらすか（HistData は米東部標準時。MT4業者の時刻に合わせたいとき用）
+    shift_hours: 時刻を何時間ずらすか（HistData はNY時間(夏時間あり)。+7 で多くのMT4業者と同じ 冬GMT+2/夏GMT+3）
     h1_out_path: 指定すると、同じデータを1時間足に集計したCSVも書く（このツールのデモ画面用）
     """
     stats = MergeStats()
