@@ -138,6 +138,27 @@ def cmd_paper(args) -> int:
     return 0
 
 
+def cmd_merge_data(args) -> int:
+    from .data.merge import merge_files
+
+    missing = [p for p in args.inputs if not os.path.exists(p)]
+    if missing:
+        print(f"エラー: 見つかりません: {', '.join(missing)}", file=sys.stderr)
+        return 1
+    stats = merge_files(args.inputs, args.out, shift_hours=args.shift_hours,
+                        h1_out_path=args.h1_out, progress=print)
+    print()
+    print(f"まとめた本数 : {stats.rows_out:,} 本（1分足）")
+    print(f"期間         : {stats.first} 〜 {stats.last}")
+    print(f"重複で除外   : {stats.duplicates:,} 行 / 読めず除外: {stats.skipped:,} 行")
+    for n in stats.notes:
+        print(f"注意: {n}")
+    print(f"書き出し先   : {args.out}")
+    if args.h1_out:
+        print(f"1時間足      : {args.h1_out}")
+    return 0 if stats.rows_out else 1
+
+
 def cmd_ui(args) -> int:
     from .webui import serve
 
@@ -236,6 +257,14 @@ def build_parser() -> argparse.ArgumentParser:
     pp.add_argument("--n", type=int, default=500)
     pp.add_argument("--seed", type=int, default=42)
     pp.set_defaults(func=cmd_paper)
+
+    md = sub.add_parser("merge-data", help="ダウンロードした1分足ファイル(zip/csv)を1本のCSVにまとめる")
+    md.add_argument("inputs", nargs="+", help="zip/csv ファイル、またはそれらを入れたフォルダ")
+    md.add_argument("--out", default="data/USDJPY_M1.csv", help="書き出す1分足CSV (MT4形式)")
+    md.add_argument("--h1-out", dest="h1_out", default=None, help="1時間足に集計したCSVも書く (デモ画面用)")
+    md.add_argument("--shift-hours", dest="shift_hours", type=int, default=0,
+                    help="時刻を何時間ずらすか (HistDataは米東部標準時。例: +7 で GMT+2 に)")
+    md.set_defaults(func=cmd_merge_data)
 
     ui = sub.add_parser("ui", help="ブラウザで使うデモトレードUIを起動")
     ui.add_argument("--host", default="127.0.0.1")

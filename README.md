@@ -29,7 +29,7 @@
 - **リスク管理** — 1トレードのリスク%からロット自動計算、最大ポジション数の制御。
 - **ブラウザUI** — `python3 -m fxtrade ui` でフォーム＆チャート表示。コマンド不要で試せる。
 - **ライブ配信サイト** — EAから口座状況を受信し、公開ページでリアルタイム表示。
-- **テスト付き** — `unittest` で 124 ケース。
+- **テスト付き** — `unittest` で 137 ケース。
 
 ## 実際にFX自動売買するなら：楽天MT4 用EA 🤖
 
@@ -175,6 +175,8 @@ timestamp,open,high,low,close,volume
 
 `volume` 列は省略可。`timestamp` は ISO 8601 等の一般的な形式に対応。
 
+- **過去20年以上の1分足を集めるなら → [docs/historical-data.md](docs/historical-data.md)**。
+  HistData.com の年ごとの zip を、`python -m fxtrade merge-data` で1本にまとめられます。
 - デモ画面で使えるのは `data` フォルダ（環境変数 `FXTRADE_DATA_DIR` で変更可）の中のCSVだけです。
 - 長いデータは直近 10,000 本だけを使います。
 - **損益は円建て（USD/JPY など「○○/JPY」）の通貨ペアを前提に計算します。** EUR/USD のような
@@ -190,7 +192,7 @@ fxtrade/
 ├── risk.py              リスク管理・ポジションサイジング
 ├── engine.py            ライブ/ペーパー売買エンジン
 ├── backtest.py          バックテストエンジン + 統計
-├── cli.py               CLI (ui / live / sns-links / gen-data / backtest / paper)
+├── cli.py               CLI (ui / live / sns-links / merge-data / gen-data / backtest / paper)
 ├── webui.py             ブラウザUI (標準ライブラリのみのWebサーバ+画面)
 ├── livesite.py          ライブ配信サイト (EAからの受信 + 公開ページ)
 ├── livestore.py         配信データの正規化・保持 (口座番号マスク等)
