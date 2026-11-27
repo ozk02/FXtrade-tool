@@ -26,3 +26,6 @@ data/*.csv
 
 # OS
 .DS_Store
+
+# Claude Code の個人用設定（共有しない）
+.claude/settings.local.json
